@@ -134,7 +134,7 @@ src/piqopiqo/
 │   ├── editors.py # Shared editors + compact Base labels input, 0/No Label hint and live draft-label validation
 │   ├── map_links_editor.py # HTTP template and QGIS layer mapping editors with a shared list dialog
 │   ├── manual_lenses_editor.py
-│   ├── status_labels_editor.py
+│   ├── status_labels_editor.py # Complete draft rows for validation/change tracking + compact centered Add Label button
 │   └── shortcuts_editor.py # Sectioned shortcut editor, including grid metadata editing and Tool Shortcuts
 |-- tools
     ├── archive.py       # Folder archive workflow with plain failure/cancellation labels and separate result/error details
@@ -169,6 +169,7 @@ src/piqopiqo/
     └── macos.py     # macOS utilities (resolution, move_to_trash)
 
 tests/
+├── test_settings_panel_dialog.py # Settings save modes, label validation (including empty new rows), persistence and layout
 ├── test_clean_cache.py # Source-path/legacy discovery, missing/Favorite grouping, deletion boundaries/counts and modal progress lifecycle
 ├── test_photo_model_sync.py # Metadata refresh, accent/ligature-insensitive search, filter normalization and path updates
 ├── test_external_apps.py # Finder reveal sends one selection per photo folder
@@ -540,8 +541,8 @@ Selection behavior:
 - Base labels also revalidates when Status Labels changes, even when the Base labels text is unchanged. `parse_base_labels` returns `(labels, include_no_label)` with `0` reserved for the existing No Label filter (including unknown/removed label names); only nonzero digits require matching draft status-label indexes. Mark invalid text with a red border and an explanatory tooltip, and disable Save until fixed. Autosave holds invalid pending Status Labels/Base labels changes until the pair is valid, then saves both before notifying listeners.
 - `Shortcut.FILTER_BASE_LABELS` is grid-only, defaults to `Meta+\`, and is backfilled into older saved shortcut mappings. Preserve explicit empty shortcut values so clearing the binding remains disabled after reload. Resolve Base labels against current status-label indexes on each recall; never toggle those labels or clear folder/text filters.
 - In manual mode, Save button stays non-default (no implicit Enter-submit behavior from other focused controls); enablement tracks changed-field validity.
-- Status labels editor validation in `settings_panel/status_labels_editor.py` is live while typing: each label name must be non-empty and unique (case-insensitive), and invalid rows keep the red border until fixed.
-- In the Labels + Shortcuts tab, `Add Label` uses `NoFocus` policy so tab switches do not auto-focus it with the blue focus ring.
+- Status labels editor validation in `settings_panel/status_labels_editor.py` is live while typing: each label name must be non-empty and unique (case-insensitive), and invalid rows keep the red border until fixed. `get_value()` includes all draft rows, including empty names, so adding a blank row marks Settings dirty and blocks Save until the row is named or removed. Validate before persisting draft labels.
+- In the Labels + Shortcuts tab, `Add Label` uses its natural button width and stays horizontally centered. It retains `NoFocus` policy so tab switches do not auto-focus it with the blue focus ring.
 - Quit-time cleanup is split in two phases: `MainWindow.closeEvent` stays fast (state persistence only), while heavy teardown runs from `QApplication.aboutToQuit`.
 - Metadata-save `QThreadPool`s (label shortcut saves and edit panel saves) are drained on quit with bounded wait semantics (`clear()` queued tasks, then `waitForDone()` up to `SHUTDOWN_TIMEOUT_S`) before DB connections are closed.
 - On CPython 3.13, app startup patches `threading._DeleteDummyThreadOnDel.__del__` defensively to suppress a known interpreter-shutdown race (`_active_limbo_lock` becoming `None`) that can be triggered by Qt worker threads. Switched the pyproject.toml to 3.14.

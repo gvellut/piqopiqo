@@ -297,6 +297,51 @@ def test_base_labels_live_validation_controls_save(qapp, monkeypatch, value, val
     assert bool(editor._line_edit.toolTip()) is not valid
 
 
+@pytest.mark.parametrize("empty_name", ["", "   "])
+def test_empty_new_label_blocks_save_until_named_or_removed(
+    qapp, monkeypatch, tmp_path, empty_name
+):
+    monkeypatch.delenv("PIQO_SETTINGS_PANEL_SAVE_MODE", raising=False)
+    init_qsettings_store(dyn=True)
+    set_user_setting(UserSettingKey.CACHE_BASE_DIR, str(tmp_path))
+    set_user_setting(UserSettingKey.EXIFTOOL_PATH, sys.executable)
+    initial_labels = get_user_setting(UserSettingKey.STATUS_LABELS)
+    dialog = SettingsDialog(initial_tab_title="Labels")
+    labels = dialog._editors[UserSettingKey.STATUS_LABELS]._editor
+
+    labels._add_btn.click()
+    labels._rows[-1].name_edit.setText(empty_name)
+
+    assert labels.is_valid() is False
+    assert labels._rows[-1].name_edit.styleSheet()
+    assert dialog._dirty is True
+    assert dialog._save_btn.isEnabled() is False
+    dialog._on_save()
+    assert dialog.result() != QDialog.DialogCode.Accepted
+    assert get_user_setting(UserSettingKey.STATUS_LABELS) == initial_labels
+
+    labels._remove_row(labels._rows[-1])
+
+    assert dialog._dirty is False
+    assert dialog._save_btn.isEnabled() is True
+
+    labels._add_btn.click()
+    assert dialog._save_btn.isEnabled() is False
+    labels._rows[-1].name_edit.setText("New label")
+
+    assert labels.is_valid() is True
+    assert dialog._save_btn.isEnabled() is True
+    expected_labels = labels.get_value()
+    dialog._on_save()
+
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert get_user_setting(UserSettingKey.STATUS_LABELS) == expected_labels
+    reopened = SettingsDialog(initial_tab_title="Labels")
+    assert (
+        reopened._editors[UserSettingKey.STATUS_LABELS].get_value() == expected_labels
+    )
+
+
 def test_removing_referenced_label_blocks_save_until_base_labels_fixed(
     qapp, monkeypatch, tmp_path
 ):

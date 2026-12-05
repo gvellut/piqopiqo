@@ -235,7 +235,7 @@ class StatusLabelsEditor(QWidget):
         self._add_btn = QPushButton("Add Label")
         self._add_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._add_btn.clicked.connect(self._on_add_row)
-        self._layout.addWidget(self._add_btn)
+        self._layout.addWidget(self._add_btn, alignment=Qt.AlignmentFlag.AlignHCenter)
 
     # --- Drag-and-drop ---
 
@@ -449,10 +449,9 @@ class StatusLabelsEditor(QWidget):
         self._update_name_validation()
 
     def get_value(self) -> list[StatusLabel]:
+        """Return every draft row so empty names remain visible to change tracking."""
         out: list[StatusLabel] = []
         for i, row in enumerate(self._rows):
             name, color = row.get_label_data()
-            if not name:
-                continue
             out.append(StatusLabel(name=name, color=color, index=i + 1))
         return out
