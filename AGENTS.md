@@ -82,7 +82,7 @@ src/piqopiqo/
 ├── config.py        # Reference-only legacy config (kept for migration checks)
 ├── folder_scan.py   # Folder scan (initial image list)
 ├── folder_watcher.py # watchfiles-based folder watcher (auto add/remove/modify)
-├── main_window.py   # Main application window
+├── main_window.py   # Main application window with initial grid keyboard focus
 ├── ssf
     ├── settings_state.py # QSettings-backed state + settings registries/accessors
 ├── photo_model.py   # PhotoListModel: accent/ligature-insensitive text filtering, sorting, selection, add/remove photos
@@ -118,7 +118,7 @@ src/piqopiqo/
 │   └── zoom.py      # Absolute pixel zoom states + per-image fit-relative multipliers
 ├── grid/            # Photo grid display
 │   ├── photo_cell.py    # Single photo cell widget (left/right click, configurable label swatch border)
-│   ├── photo_grid.py    # Grid of photo thumbnails with context menu
+│   ├── photo_grid.py    # Grid of photo thumbnails with context menu and visible-edge arrow selection
 │   └── context_menu.py  # Right-click context menu and file operations (duplicate, trash, external apps)
 ├── panels/          # Side panels and tightly coupled editing dialogs
 │   ├── edit_panel.py      # Editable metadata panel + title/keyword shortcut focus behavior
@@ -183,8 +183,8 @@ tests/
 ├── test_edit_panel.py # Edit panel UI behavior, including Keywords focus/paste preservation and save normalization
 ├── test_qgis_remote_control.py # Layer resolution, coded errors, missing-layer recovery, select/move/raise ordering and result/log payloads
 ├── test_exif_panel.py # EXIF panel formatting, 35 mm focal length fallback, and pending selection summary
-├── test_photo_grid_shortcuts.py # Grid view-scoped shortcut ownership + text-input guard behavior
-├── test_main_window_sidebar_shortcuts.py # Sidebar layout/focus and configurable title/keyword editing shortcuts
+├── test_photo_grid_shortcuts.py # Grid shortcuts, text-input guards and empty-selection arrow navigation
+├── test_main_window_sidebar_shortcuts.py # Startup arrow-key delivery, sidebar focus and metadata editing shortcuts
 ├── test_photo_grid_selection_refresh.py # Visible-only grid selection highlight refresh path
 ├── test_filter_panel_shortcuts.py # Folder-filter preservation/fallback, base-label replacement (including 0/No Label), idempotence and filter shortcuts
 ├── test_main_window_watcher_adds.py # Watcher updates, Edit/Duplicate folder-filter preservation and missing-folder fallback
@@ -198,6 +198,7 @@ tests/
 ## Key Features
 
 - **Grid view**: Thumbnails with configurable columns, lazy loading
+- **Grid arrows without selection**: Enter the current viewport from outside: Up selects the bottom row's horizontal center, Down the top row's horizontal center, Left the rightmost column's vertical center, and Right the leftmost column's vertical center. Select exactly one photo; even dimensions bias left/top. Ignore empty rows/columns and clamp to a real photo when the last row is incomplete; the viewport does not scroll. Subsequent arrows navigate normally.
 - **Fullscreen**: Full resolution with zoom/pan, keyboard navigation. The fullscreen view can be started with a single image selected (then it can go on a user-controlled loop through the complete image list) OR it is started with a list of selected images (then it can go on a loop though those images).
 - **Fullscreen keyboard pan**: `Cmd+Arrow` pans by 10% of the viewport width/height; `Cmd+Shift+Arrow` pans by 25%, only when zoomed beyond base view and with the same boundaries as mouse dragging. Arrows reveal more of the image in their direction by default; internal settings configure both percentages and reversed direction.
 - **EXIF panel**: Read-only EXIF data display (uses pyexiftool)
@@ -443,6 +444,8 @@ Selection behavior:
 - Sort-driven grid refreshes preserve viewport context by path (not index): a visible selection anchor stays on the same viewport row, otherwise the first visible selected item gets that treatment; if no selection is visible, the previous first visible item is only kept in view, and offscreen selections are never revealed. Filter and layout refreshes retain their existing row-aware visible-path fallback behavior.
 - View sort order (`View > Sort By`) is persisted globally in app state via `StateKey.SORT_ORDER` using `SortOrder.name` strings, and is restored before `PhotoListModel.set_photos(...)` on startup and folder loads.
 - Grid multi-selection keyboard collapse/navigation uses a persistent selection anchor (`PhotoGrid` tracks the last selected item by path/time of selection), not min/max selected index in the sorted list.
+- With no grid selection, arrow keys initialize a single selection at the opposite visible edge center, as if entering from outside the grid (Up from bottom, Down from top, Left from right, Right from left), using `get_viewport_visible_indices()` and left/top tie-breaking. Keep the viewport unchanged, ignore empty layout rows/columns, clamp incomplete-row targets to an existing photo, and set the regular selection anchor so subsequent arrows navigate normally.
+- MainWindow explicitly gives the grid initial keyboard focus before showing the window; otherwise Qt focuses the FilterPanel scroll area, which consumes startup arrow keys. Startup navigation regression tests must deliver keys through the window handle rather than calling the grid handler directly.
 - When the current grid selection anchor becomes unselected or disappears, the next remaining selected image in grid order becomes the anchor; the search wraps to the first selected image, while an explicit valid anchor still takes precedence.
 - Grid image rendering scales thumbnails to fit the image area (up or down) with aspect ratio preserved and centered; this avoids visible size jumps when HQ replaces embedded previews.
 - Tool result data and error details use `SummaryTextEdit`, including Save EXIF, Archive, Copy-from-SD/eject error details, GPS/GPX tools, Flickr Upload/label transitions/Reorder, and local/Flickr Find & Replace. The Copy-from-SD date list also uses the shared component. It accepts plain text or a mixed list of strings and `SummaryLine` objects with optional `QTextCharFormat`, counts embedded newlines, and sizes itself for up to eight unwrapped lines with scrollbar allowance. Use `set_lines` to update content and sizing; do not impose tool-specific result heights or assemble HTML for formatted results. Hide running status/count labels and progress bars on completion.

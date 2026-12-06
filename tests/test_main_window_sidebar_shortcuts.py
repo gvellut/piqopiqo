@@ -141,6 +141,29 @@ def metadata_window(window, qapp):
     return window
 
 
+@pytest.mark.parametrize(
+    ("key", "expected_index"),
+    [(Qt.Key_Up, 17), (Qt.Key_Down, 9), (Qt.Key_Left, 15), (Qt.Key_Right, 12)],
+)
+def test_arrows_select_visible_edge_on_startup(window, qapp, key, expected_index):
+    window.activateWindow()
+    qapp.processEvents()
+    assert qapp.focusWidget() is window.grid
+    window.grid._rebuild_grid(3, 4)
+    window.grid.scrollbar.setValue(2)
+    qapp.processEvents()
+    assert not any(item.is_selected for item in window.images_data)
+
+    QTest.keyClick(window.windowHandle(), key)
+    qapp.processEvents()
+
+    assert {i for i, item in enumerate(window.images_data) if item.is_selected} == {
+        expected_index
+    }
+    assert window.grid._last_selected_index == expected_index
+    assert window.grid.scrollbar.value() == 2
+
+
 @pytest.mark.parametrize("key", [Qt.Key_L, Qt.Key_K])
 def test_metadata_shortcuts_focus_editor_and_receive_typing(metadata_window, qapp, key):
     panel = metadata_window.edit_panel

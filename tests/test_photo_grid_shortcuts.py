@@ -61,6 +61,86 @@ def test_select_all_visible_selects_all_items_and_emits_selection(qapp):
     assert emitted == [{0, 1, 2}]
 
 
+@pytest.mark.parametrize(
+    ("rows", "cols", "count", "scroll", "expected_indices"),
+    [
+        (3, 5, 45, 0, (12, 2, 9, 5)),
+        (4, 4, 48, 3, (25, 13, 19, 16)),
+        (3, 5, 45, 4, (32, 22, 29, 25)),
+        (4, 6, 14, 0, (13, 2, 11, 6)),
+        (5, 4, 8, 0, (5, 1, 3, 0)),
+        (3, 6, 4, 0, (1, 1, 3, 0)),
+        (3, 6, 1, 0, (0, 0, 0, 0)),
+        (3, 1, 8, 2, (4, 2, 3, 3)),
+        (1, 4, 10, 2, (8, 8, 9, 8)),
+    ],
+)
+@pytest.mark.parametrize(
+    ("key", "direction_index"),
+    [(Qt.Key_Up, 0), (Qt.Key_Down, 1), (Qt.Key_Left, 2), (Qt.Key_Right, 3)],
+)
+def test_arrow_without_selection_selects_visible_edge_center(
+    qapp, rows, cols, count, scroll, expected_indices, key, direction_index
+):
+    init_qsettings_store(dyn=True)
+    grid = PhotoGrid()
+    grid._rebuild_grid(rows, cols)
+    items = [_item(f"/tmp/{index}.jpg") for index in range(count)]
+    grid.set_data(items)
+    grid.scrollbar.setValue(scroll)
+
+    emitted: list[set[int]] = []
+    grid.selection_changed.connect(lambda indices: emitted.append(set(indices)))
+
+    event = QKeyEvent(QKeyEvent.Type.KeyPress, key, Qt.NoModifier)
+    grid.keyPressEvent(event)
+
+    expected_index = expected_indices[direction_index]
+    assert {i for i, item in enumerate(items) if item.is_selected} == {expected_index}
+    assert emitted == [{expected_index}]
+    assert grid._last_selected_index == expected_index
+    assert grid._last_selected_path == items[expected_index].path
+    assert grid.cells[expected_index - scroll * cols].is_last_selected is True
+    assert grid.scrollbar.value() == scroll
+    assert event.isAccepted()
+
+
+@pytest.mark.parametrize("key", [Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right])
+def test_arrow_with_empty_grid_keeps_selection_empty(qapp, key):
+    init_qsettings_store(dyn=True)
+    grid = PhotoGrid()
+    emitted: list[set[int]] = []
+    grid.selection_changed.connect(lambda indices: emitted.append(set(indices)))
+
+    event = QKeyEvent(QKeyEvent.Type.KeyPress, key, Qt.NoModifier)
+    grid.keyPressEvent(event)
+
+    assert emitted == []
+    assert grid._last_selected_index == -1
+    assert not event.isAccepted()
+
+
+@pytest.mark.parametrize(
+    ("key", "expected_index"),
+    [(Qt.Key_Up, 13), (Qt.Key_Down, 13), (Qt.Key_Left, 14), (Qt.Key_Right, 13)],
+)
+def test_arrow_after_initial_selection_moves_from_new_anchor(qapp, key, expected_index):
+    init_qsettings_store(dyn=True)
+    grid = PhotoGrid()
+    grid._rebuild_grid(3, 4)
+    items = [_item(f"/tmp/{index}.jpg") for index in range(24)]
+    grid.set_data(items)
+    grid.scrollbar.setValue(2)
+
+    for _ in range(2):
+        event = QKeyEvent(QKeyEvent.Type.KeyPress, key, Qt.NoModifier)
+        grid.keyPressEvent(event)
+
+    assert {i for i, item in enumerate(items) if item.is_selected} == {expected_index}
+    assert grid._last_selected_index == expected_index
+    assert grid.scrollbar.value() == 2
+
+
 def test_deselecting_select_all_anchor_advances_indicator_and_keyboard_origin(qapp):
     init_qsettings_store(dyn=True)
     grid = PhotoGrid()

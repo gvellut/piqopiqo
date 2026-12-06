@@ -435,6 +435,7 @@ class MainWindow(QMainWindow):
         self._selection_changed_since_edit: bool = True
 
         self._start_folder_watcher()
+        self.grid.setFocus(Qt.FocusReason.OtherFocusReason)
 
     @property
     def images_data(self) -> list[ImageItem]:

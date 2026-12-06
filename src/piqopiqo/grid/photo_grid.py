@@ -1393,7 +1393,34 @@ class PhotoGrid(QWidget):
         ]
 
         if not selected_indices:
-            super().keyPressEvent(event)
+            if key not in (Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right):
+                super().keyPressEvent(event)
+                return
+
+            visible_indices = self.get_viewport_visible_indices()
+            if not visible_indices:
+                super().keyPressEvent(event)
+                return
+
+            first_index = visible_indices[0]
+            last_index = visible_indices[-1]
+            top_row = first_index // self.n_cols
+            bottom_row = last_index // self.n_cols
+            center_row = (top_row + bottom_row) // 2
+            center_col = (min(self.n_cols, len(visible_indices)) - 1) // 2
+
+            if key == Qt.Key_Up:
+                new_index = min(bottom_row * self.n_cols + center_col, last_index)
+            elif key == Qt.Key_Down:
+                new_index = first_index + center_col
+            elif key == Qt.Key_Left:
+                new_index = min(center_row * self.n_cols + self.n_cols - 1, last_index)
+            else:
+                new_index = center_row * self.n_cols
+
+            self._mark_navigation_activity()
+            self.on_cell_clicked(new_index, False, False)
+            event.accept()
             return
 
         anchor_index = self._choose_anchor_from_current_selection()

@@ -168,3 +168,4 @@
 ! [Clean folder data](Ee_tasks/Oe_Clean_folder_data.md)
 ! [shortcuts metadata](Ee_tasks/Pe_shortcuts_metadata.md)
 ! [set multiple labels](Qe_tasks/Qe_set_multiple_labels.md)
+! [arrows in grid when no selection](Qe_tasks/Re_arrows_in_grid_when_no_selection.md)
