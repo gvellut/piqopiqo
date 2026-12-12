@@ -8,7 +8,8 @@ import uuid
 
 from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
 from PySide6.QtGui import QColor, QKeyEvent, QMouseEvent, QPixmap, QTransform
-from PySide6.QtWidgets import QApplication
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QWidget
 import pytest
 
 from piqopiqo.fullscreen.overlay import FullscreenOverlay
@@ -125,6 +126,137 @@ def _click_at_center(overlay: FullscreenOverlay) -> None:
             Qt.NoModifier,
         )
     )
+
+
+@pytest.mark.parametrize("state", [ZoomState.BASE_VIEW, ZoomState.ZOOM_200])
+@pytest.mark.parametrize("drag", [False, True])
+@pytest.mark.parametrize("button", [Qt.LeftButton, Qt.RightButton])
+def test_activation_click_preserves_zoom_and_pan(
+    make_overlay, monkeypatch, state, drag, button
+):
+    overlay = make_overlay([(3600, 2400, 1)], 1.0)
+    overlay._update_small_image_flag()
+    overlay._zoom_to_state(
+        state, overlay._get_zoom_anchor_for_screen_pos(QPointF(600.0, 400.0))
+    )
+    if state != ZoomState.BASE_VIEW:
+        overlay._pan_by_screen_delta(QPointF(75.0, -50.0))
+    transform = QTransform(overlay._transform)
+    allowed_extra_space = overlay._allowed_extra_space.copy()
+
+    monkeypatch.setattr(overlay, "isActiveWindow", lambda: False)
+    overlay.changeEvent(QEvent(QEvent.ActivationChange))
+    monkeypatch.setattr(
+        "piqopiqo.fullscreen.overlay.AppKit.NSEvent",
+        SimpleNamespace(pressedMouseButtons=lambda: 1),
+    )
+    monkeypatch.setattr(overlay, "isActiveWindow", lambda: True)
+    overlay.changeEvent(QEvent(QEvent.ActivationChange))
+
+    pointer = QPointF(600.0, 400.0)
+    overlay.mousePressEvent(
+        QMouseEvent(
+            QEvent.MouseButtonPress,
+            pointer,
+            pointer,
+            button,
+            button,
+            Qt.NoModifier,
+        )
+    )
+    assert overlay._transform == transform
+    assert not overlay._panning
+    assert not overlay._pan_cursor_timer.isActive()
+    if drag:
+        pointer += QPointF(100.0, 50.0)
+        overlay.mouseMoveEvent(
+            QMouseEvent(
+                QEvent.MouseMove,
+                pointer,
+                pointer,
+                Qt.NoButton,
+                button,
+                Qt.NoModifier,
+            )
+        )
+    overlay.mouseReleaseEvent(
+        QMouseEvent(
+            QEvent.MouseButtonRelease,
+            pointer,
+            pointer,
+            button,
+            Qt.NoButton,
+            Qt.NoModifier,
+        )
+    )
+
+    assert overlay._zoom_state == state
+    assert overlay._transform == transform
+    assert overlay._allowed_extra_space == allowed_extra_space
+    assert overlay.cursor().shape() == Qt.ArrowCursor
+
+    _click_at_center(overlay)
+    expected = (
+        ZoomState.ZOOM_100 if state == ZoomState.BASE_VIEW else ZoomState.BASE_VIEW
+    )
+    assert overlay._zoom_state == expected
+
+
+@pytest.mark.parametrize("state", [ZoomState.BASE_VIEW, ZoomState.ZOOM_200])
+def test_keyboard_activation_keeps_next_click_working(make_overlay, monkeypatch, state):
+    overlay = make_overlay([(3600, 2400, 1)], 1.0)
+    overlay._zoom_to_state(
+        state, overlay._get_zoom_anchor_for_screen_pos(QPointF(600.0, 400.0))
+    )
+    monkeypatch.setattr(overlay, "isActiveWindow", lambda: False)
+    overlay.changeEvent(QEvent(QEvent.ActivationChange))
+    monkeypatch.setattr(
+        "piqopiqo.fullscreen.overlay.AppKit.NSEvent",
+        SimpleNamespace(pressedMouseButtons=lambda: 0),
+    )
+    monkeypatch.setattr(overlay, "isActiveWindow", lambda: True)
+    overlay.changeEvent(QEvent(QEvent.ActivationChange))
+
+    _click_at_center(overlay)
+
+    expected = (
+        ZoomState.ZOOM_100 if state == ZoomState.BASE_VIEW else ZoomState.BASE_VIEW
+    )
+    assert overlay._zoom_state == expected
+
+
+@pytest.mark.parametrize("mouse_activation", [False, True])
+def test_refocus_click_through_window_event_delivery(
+    make_overlay, qapp, monkeypatch, mouse_activation
+):
+    overlay = make_overlay([(3600, 2400, 1)], 1.0)
+    overlay.show()
+    overlay.activateWindow()
+    qapp.processEvents()
+    other_window = QWidget()
+    try:
+        other_window.show()
+        other_window.activateWindow()
+        qapp.processEvents()
+        assert not overlay.isActiveWindow()
+
+        monkeypatch.setattr(
+            "piqopiqo.fullscreen.overlay.AppKit.NSEvent",
+            SimpleNamespace(pressedMouseButtons=lambda: int(mouse_activation)),
+        )
+        overlay.activateWindow()
+        qapp.processEvents()
+        assert overlay.isActiveWindow()
+        QTest.mouseClick(
+            overlay.windowHandle(), Qt.LeftButton, pos=overlay.rect().center()
+        )
+        qapp.processEvents()
+
+        expected = ZoomState.BASE_VIEW if mouse_activation else ZoomState.ZOOM_100
+        assert overlay._zoom_state == expected
+    finally:
+        other_window.close()
+        other_window.deleteLater()
 
 
 @pytest.mark.parametrize("dpr", [1.0, 2.0])

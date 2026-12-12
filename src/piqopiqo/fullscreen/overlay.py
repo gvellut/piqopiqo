@@ -9,7 +9,7 @@ import math
 import os
 
 import AppKit
-from PySide6.QtCore import QPointF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -130,6 +130,7 @@ class FullscreenOverlay(QWidget):
         self._pan_start_pos = QPointF()
         self._click_start_pos = QPointF()  # Track click position for click-to-zoom
         self._did_pan = False  # Track if we panned during this click
+        self._ignore_activation_click = False
 
         # Pan cursor delay timer - prevents cursor from changing to hand on brief clicks
         self._pan_cursor_timer = QTimer(self)
@@ -1262,6 +1263,21 @@ class FullscreenOverlay(QWidget):
         self._clamp_pan()
         self.update()
 
+    def changeEvent(self, event: QEvent):
+        if event.type() == QEvent.Type.ActivationChange:
+            # AppKit activates the window before Qt receives its mouse press.
+            # Read the native button state here; Qt's state is not updated yet.
+            self._ignore_activation_click = not self.isActiveWindow() or bool(
+                AppKit.NSEvent.pressedMouseButtons() & 1
+            )
+            self._panning = False
+            self._did_pan = False
+            self._pan_mode_active = False
+            self._just_zoomed_in = False
+            self._pan_cursor_timer.stop()
+            self.setCursor(Qt.ArrowCursor)
+        super().changeEvent(event)
+
     def mousePressEvent(self, event: QMouseEvent):
         """Handle mouse press to initiate panning or zoom in.
 
@@ -1269,6 +1285,9 @@ class FullscreenOverlay(QWidget):
         - If zoomed in: start panning, delay cursor change (zoom out on quick release)
         - If at base view with large image: zoom in immediately on mouse down
         """
+        if self._ignore_activation_click:
+            event.accept()
+            return
         if event.button() == Qt.LeftButton:
             self._click_start_pos = event.position()
             self._did_pan = False
@@ -1316,6 +1335,10 @@ class FullscreenOverlay(QWidget):
 
     def mouseReleaseEvent(self, event: QMouseEvent):
         """Handle mouse release events to stop panning or perform click-to-zoom."""
+        if self._ignore_activation_click:
+            self._ignore_activation_click = False
+            event.accept()
+            return
         if event.button() == Qt.LeftButton:
             was_panning = self._panning
             was_pan_mode_active = self._pan_mode_active

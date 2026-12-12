@@ -113,7 +113,7 @@ src/piqopiqo/
 │   ├── summary_text_edit.py # Shared tool results/details with optional per-line formatting and scrollbar height allowance
 │   └── status_bar.py        # Loading status bar with progress and error button
 ├── fullscreen/      # Fullscreen image viewing
-│   ├── overlay.py   # Fullscreen overlay + mouse/keyboard pan, shared Eject/Flush loop removal, dynamic rank and label swatch border
+│   ├── overlay.py   # Fullscreen overlay + focus-only activation clicks, mouse/keyboard pan, shared Eject/Flush loop removal, dynamic rank and label swatch border
 │   ├── pan.py       # Pan logic for zoomed images
 │   └── zoom.py      # Absolute pixel zoom states + per-image fit-relative multipliers
 ├── grid/            # Photo grid display
@@ -177,7 +177,7 @@ tests/
 ├── test_modal_worker_callbacks.py # Late callbacks after GPX/Flickr/SD dialog disposal and queued task disconnection
 ├── test_exif_write.py # Manual lens tags + real ExifTool round trips for Save EXIF/Flickr, with/without Fujifilm MakerNotes
 ├── test_fullscreen_info_panel.py # Fullscreen loop rank, info panel layout, zoom overlay lifecycle
-├── test_fullscreen_navigation_zoom.py # Absolute zoom, Retina, navigation, keyboard pan steps/direction and shared mouse limits
+├── test_fullscreen_navigation_zoom.py # Absolute zoom, Retina, navigation, focus-only activation clicks, keyboard pan and shared mouse limits
 ├── test_main_window_fullscreen_sync.py # Live grid/fullscreen selection, Eject/Flush filtering, navigation and shortcut dispatch
 ├── test_unsaved_changes_dialog.py # Shared dirty-dialog dismissal behavior
 ├── test_edit_panel.py # Edit panel UI behavior, including Keywords focus/paste preservation and save normalization
@@ -200,6 +200,7 @@ tests/
 - **Grid view**: Thumbnails with configurable columns, lazy loading
 - **Grid arrows without selection**: Enter the current viewport from outside: Up selects the bottom row's horizontal center, Down the top row's horizontal center, Left the rightmost column's vertical center, and Right the leftmost column's vertical center. Select exactly one photo; even dimensions bias left/top. Ignore empty rows/columns and clamp to a real photo when the last row is incomplete; the viewport does not scroll. Subsequent arrows navigate normally.
 - **Fullscreen**: Full resolution with zoom/pan, keyboard navigation. The fullscreen view can be started with a single image selected (then it can go on a user-controlled loop through the complete image list) OR it is started with a list of selected images (then it can go on a loop though those images).
+- **Fullscreen refocus click**: Clicking the inactive fullscreen window only restores focus, preserving zoom and pan through the click/drag release. Subsequent clicks work normally; returning via Cmd+Tab leaves the next click enabled. Grid click behavior is unchanged.
 - **Fullscreen keyboard pan**: `Cmd+Arrow` pans by 10% of the viewport width/height; `Cmd+Shift+Arrow` pans by 25%, only when zoomed beyond base view and with the same boundaries as mouse dragging. Arrows reveal more of the image in their direction by default; internal settings configure both percentages and reversed direction.
 - **EXIF panel**: Read-only EXIF data display (uses pyexiftool)
 - **Edit panel**: Editable metadata (title, description, keywords, coordinates, time taken)
@@ -520,6 +521,7 @@ Selection behavior:
 - `Shortcut.FLUSH_LOOP` appears under Fullscreen Shortcuts and defaults to `Shift+\`, including when older saved mappings lack it. Preserve an explicit empty string when clearing it so default backfill does not re-enable it. Shifted-backslash matching also accepts Qt's `Shift+|` event representation; plain `\` remains Eject.
 - Fullscreen zoom percentages are absolute pixel mappings: 100% means one image pixel per physical render-buffer pixel (including Retina/device pixel ratio). Navigation and loop ejection preserve the selected percentage and image-center screen position, recalculating the fit-relative zoom multiplier after loading and orienting each destination image. Never carry the previous image's multiplier across different orientations or resolutions. Base view still fits without upscaling beyond 100%, and a completely offscreen destination falls back to base view.
 - Fullscreen keyboard pan reserves exact `Cmd+Arrow` and `Cmd+Shift+Arrow` combinations before configurable shortcuts; consume them even in base view or at a boundary. Qt's `Ctrl` modifier maps to Command on macOS. Pan only when the fit-relative zoom multiplier exceeds `1.0` outside base view. Both input paths use `_pan_by_screen_delta` for screen-to-image translation, immediate clamping, per-side extra-space updates, and repaint; keep mouse gesture/cursor handling outside that helper. Viewport percentage steps use logical widget dimensions without an extra device-pixel-ratio multiplier.
+- Fullscreen `ActivationChange` reads AppKit's native pressed-button mask because macOS activates the window before Qt updates its mouse-button state. Suppress the activating left press and its release, and cancel pending pan/cursor state on activation changes without changing the image transform. Do not blanket-ignore the next click after deactivation: keyboard activation must immediately allow normal clicks.
 - Fullscreen info panel starts with `#N`, the current 1-based position in the active loop (`current_visible_idx + 1`). Single-selection entry uses the filtered grid order; multi-selection entry uses the selected loop. Navigation, ejection, filtering, and filesystem rebinding refresh the rank without gaps, even when the current photo path stays unchanged or image decoding fails. Rank is never stored in photo metadata.
 - Fullscreen info panel label swatches draw a solid, square-cornered border inside the existing 20×20 footprint. Border color/width use internal `FULLSCREEN_INFO_PANEL_SWATCH_BORDER_*` runtime settings; missing or unrecognized labels stay transparent and borderless while retaining their layout space.
 - Grid label swatches retain their 16×16 rectangle and 4-pixel margin. Their border uses internal `GRID_ITEM_SWATCH_BORDER_*` runtime settings (black, 1 pixel by default); `GRID_ITEM_SHOW_LABEL_SWATCH` still controls visibility, and missing or unrecognized labels show no swatch.
