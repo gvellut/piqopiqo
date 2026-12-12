@@ -7,12 +7,13 @@ import uuid
 from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtGui import QTextCursor
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 import pytest
 
 from piqopiqo.background.media_man import FolderPrimingResult
 from piqopiqo.main_window import MainWindow
 from piqopiqo.metadata.db_fields import DBFields
+from piqopiqo.model import MapLinkOption, QgisRemoteControlSettings
 from piqopiqo.shortcuts import Shortcut
 from piqopiqo.ssf.settings_state import (
     UserSettingKey,
@@ -162,6 +163,74 @@ def test_arrows_select_visible_edge_on_startup(window, qapp, key, expected_index
     }
     assert window.grid._last_selected_index == expected_index
     assert window.grid.scrollbar.value() == 2
+
+
+@pytest.mark.parametrize("provider", ["http", "qgis"])
+@pytest.mark.parametrize("use_menu", [False, True])
+def test_open_map_restores_arrow_navigation_after_app_return(
+    metadata_window, qapp, monkeypatch, provider, use_menu
+):
+    window = metadata_window
+    panel = window.edit_panel
+    item = window.images_data[0]
+    item.db_metadata.update({DBFields.LATITUDE: "48", DBFields.LONGITUDE: "2"})
+    set_user_setting(
+        UserSettingKey.MAP_LINKS,
+        [MapLinkOption("HTTP Map", "https://example.com/{lat}/{lon}")]
+        if use_menu or provider == "http"
+        else [],
+    )
+    set_user_setting(
+        UserSettingKey.QGIS_REMOTE_CONTROL,
+        QgisRemoteControlSettings(enabled=use_menu or provider == "qgis"),
+    )
+    panel.reload_map_links()
+    panel.update_for_selection([item])
+
+    map_window = QWidget()
+    launched = []
+
+    def show_map(*args):
+        launched.append(args)
+        map_window.show()
+        map_window.activateWindow()
+        qapp.processEvents()
+        return True
+
+    monkeypatch.setattr("piqopiqo.panels.edit_panel.webbrowser.open_new_tab", show_map)
+    panel.qgis_map_requested.disconnect(window._on_qgis_map_requested)
+    panel.qgis_map_requested.connect(show_map)
+
+    try:
+        QTest.mouseClick(panel.map_btn, Qt.LeftButton)
+        qapp.processEvents()
+        if use_menu:
+            assert not launched
+            menu = panel._map_menu
+            action = menu.actions()[0 if provider == "http" else 1]
+            QTest.mouseClick(
+                menu, Qt.LeftButton, pos=menu.actionGeometry(action).center()
+            )
+            qapp.processEvents()
+
+        assert launched == [
+            ("https://example.com/48.0/2.0",)
+            if provider == "http"
+            else (item.path, 48.0, 2.0)
+        ]
+        assert qapp.activeWindow() is map_window
+        window.activateWindow()
+        qapp.processEvents()
+        assert qapp.focusWidget() is window.grid
+
+        QTest.keyClick(window.windowHandle(), Qt.Key_Right)
+        qapp.processEvents()
+        assert {
+            i for i, photo in enumerate(window.images_data) if photo.is_selected
+        } == {1}
+    finally:
+        map_window.close()
+        map_window.deleteLater()
 
 
 @pytest.mark.parametrize("key", [Qt.Key_L, Qt.Key_K])

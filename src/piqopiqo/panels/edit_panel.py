@@ -615,6 +615,7 @@ class EditPanel(QWidget):
             logger.warning("Invalid map link template for option %r", option.name)
             return
         webbrowser.open_new_tab(url)
+        self.interaction_finished.emit()
 
     def _on_open_map(self) -> None:
         if not self.map_btn.isEnabled():
@@ -666,6 +667,7 @@ class EditPanel(QWidget):
             and coordinates is not None
         ):
             self.qgis_map_requested.emit(self._current_items[0].path, *coordinates)
+            self.interaction_finished.emit()
 
     def _clear_qgis_map_status(self) -> None:
         self._qgis_map_pending = False

@@ -121,7 +121,7 @@ src/piqopiqo/
 │   ├── photo_grid.py    # Grid of photo thumbnails with context menu and visible-edge arrow selection
 │   └── context_menu.py  # Right-click context menu and file operations (duplicate, trash, external apps)
 ├── panels/          # Side panels and tightly coupled editing dialogs
-│   ├── edit_panel.py      # Editable metadata panel + title/keyword shortcut focus behavior
+│   ├── edit_panel.py      # Editable metadata panel + title/keyword shortcuts and map-launch grid focus handoff
 │   ├── edit_widgets.py    # Field editors; Keywords preserves pending edits during temporary focus loss
 │   ├── exif_panel.py      # Read-only EXIF display
 │   ├── filter_panel.py    # Filtering UI; folder refresh preserves paths; base labels replace only label filters
@@ -184,7 +184,7 @@ tests/
 ├── test_qgis_remote_control.py # Layer resolution, coded errors, missing-layer recovery, select/move/raise ordering and result/log payloads
 ├── test_exif_panel.py # EXIF panel formatting, 35 mm focal length fallback, and pending selection summary
 ├── test_photo_grid_shortcuts.py # Grid shortcuts, text-input guards and empty-selection arrow navigation
-├── test_main_window_sidebar_shortcuts.py # Startup arrow-key delivery, sidebar focus and metadata editing shortcuts
+├── test_main_window_sidebar_shortcuts.py # Startup/map-return arrow-key delivery, sidebar focus and metadata editing shortcuts
 ├── test_photo_grid_selection_refresh.py # Visible-only grid selection highlight refresh path
 ├── test_filter_panel_shortcuts.py # Folder-filter preservation/fallback, base-label replacement (including 0/No Label), idempotence and filter shortcuts
 ├── test_main_window_watcher_adds.py # Watcher updates, Edit/Duplicate folder-filter preservation and missing-folder fallback
@@ -332,6 +332,7 @@ The edit panel supports editing metadata fields (title, description, keywords, c
 - **Escape**: Reverts changes and cancels edit
 - Validation is applied for coordinates and datetime fields (red border on invalid input)
 - **Open map** requires a single selected photo with valid coordinates. The grid context menu uses the same activation rules and map providers as the Metadata panel button. QGIS uses the workspace-relative parent folder as the layer label when there is no mapping, with `.` for the workspace root. The Qt worker selects features whose `Name` matches the full filename, then sends `move` with the photo coordinates, configured zoom, and `marker: true`. After the move succeeds, it sends `raiseWindow` on the same connection.
+- Launching an HTTP map or requesting QGIS emits `interaction_finished` to return keyboard focus to the grid, so arrow navigation works immediately when returning from the map app. Emit only after choosing a provider, including menu/context-menu choices; opening the provider menu alone must not restore grid focus.
 - The eliding label next to **Open map** shows a yellow **Image not found. Zoomed to position** warning when the move and raise succeed and `selectedCount` is zero. A `LAYER_NOT_FOUND` error from `select` continues with the same marked move and raise, then shows **Layer not found. Zoomed to position.** Other selection errors stop the sequence; failed move/raise requests override the recovery warning. Warnings have no tooltip. Generic remote errors appear in red with the exact QGIS `error` text as their tooltip; local failures have no tooltip. A selection change clears the status and invalidates pending replies for the old selection. Retrying or reloading Map settings also clears the status and tooltip. The first DEBUG log records the filename, workspace-relative folder, and mapped layer. Later entries identify the mapped layer and record `selectedCount` and `move` parameters at DEBUG, recoverable selection failures and zero matches at WARNING, and failures at ERROR with codes alongside text and one record per line.
 
 ## Save EXIF (Tools Menu)
