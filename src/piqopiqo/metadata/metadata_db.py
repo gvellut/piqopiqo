@@ -898,6 +898,75 @@ class MetadataDB:
             func=_save,
         )
 
+    def update_metadata_fields(self, updates: dict[str, dict]) -> dict[str, dict]:
+        """Merge JSON-editable fields in one folder transaction, preserving others."""
+        allowed = {
+            DBFields.TITLE,
+            DBFields.DESCRIPTION,
+            DBFields.LABEL,
+            DBFields.KEYWORDS,
+            DBFields.TIME_TAKEN,
+            DBFields.LATITUDE,
+            DBFields.LONGITUDE,
+            *DBFields.MANUAL_LENS_FIELDS,
+        }
+        for file_path, changes in updates.items():
+            if Path(file_path).parent != Path(self.folder_path):
+                raise ValueError("The photo must belong to this database's folder.")
+            if set(changes) - allowed:
+                raise ValueError("Unsupported metadata fields.")
+        if not any(updates.values()):
+            return {}
+
+        def _update(conn: sqlite3.Connection) -> dict[str, dict]:
+            if any(
+                set(changes) & set(DBFields.MANUAL_LENS_FIELDS)
+                for changes in updates.values()
+            ):
+                self._ensure_manual_lens_columns(conn)
+            updated = {}
+            with conn:
+                for file_path, changes in updates.items():
+                    if not changes:
+                        continue
+                    values = {
+                        key: value.strftime("%Y-%m-%d %H:%M:%S")
+                        if isinstance(value, datetime)
+                        else value
+                        for key, value in changes.items()
+                    }
+                    assignments = ", ".join(f"{key} = ?" for key in values)
+                    now = datetime.now().isoformat()
+                    # A completed read of an empty photo need not have created a row.
+                    conn.execute(
+                        "INSERT INTO photo_metadata "
+                        "(file_path, file_name, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?) "
+                        "ON CONFLICT(file_path) DO NOTHING",
+                        (file_path, os.path.basename(file_path), now, now),
+                    )
+                    conn.execute(
+                        f"UPDATE photo_metadata SET {assignments}, updated_at = ? "
+                        "WHERE file_path = ?",
+                        [*values.values(), now, file_path],
+                    )
+                    row = conn.execute(
+                        "SELECT * FROM photo_metadata WHERE file_path = ?", (file_path,)
+                    ).fetchone()
+                    updated[file_path] = self._metadata_from_row(row)
+            return updated
+
+        result = self._run_db_operation(
+            operation="update_metadata_fields",
+            create=True,
+            during_write=True,
+            default=None,
+            func=_update,
+        )
+        if result is None:
+            raise ValueError("The metadata database is no longer available.")
+        return result
+
     def update_title_and_keywords(
         self,
         file_path: str,

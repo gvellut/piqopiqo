@@ -397,6 +397,9 @@ def test_empty_automatic_editable_result_does_not_update_db(manager, tmp_path):
 
     db = manager._db_manager.get_db_for_folder(str(tmp_path))
     assert db.get_metadata(image_path) is None
+    assert manager.editable_metadata_is_ready([image_path])
+    manager.reload_exif([image_path])
+    assert not manager.editable_metadata_is_ready([image_path])
 
 
 def test_non_empty_automatic_editable_result_updates_db(manager, tmp_path):

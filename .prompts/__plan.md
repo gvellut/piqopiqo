@@ -1,3 +1,4 @@
+- [Apply recommend refactor](Vc_tasks/Vc_Apply_recommend_refactor.md)
 - [Reorder album](Sd_tasks/De_Reorder_album.md)
 - [reverse cop from sd](Sd_tasks/Vd_reverse_cop_from_sd.md)
 - [Undo label do not record if label not changed](Sd_tasks/Sd_Undo_label_do_not_record_if_label_not_changed.md)
@@ -5,7 +6,6 @@
 - [Move to trash add confirmation](Gd_tasks/Jd_Move_to_trash_add_confirmation.md)
 - [Flickr max workers diff for upload and set date public](Yb_tasks/Cc_Flickr_max_workers_diff_for_upload_and_set_date_.md)
 - [Make copy sd and flickr not modal](Kc_tasks/Qc_Make_copy_sd_and_flickr_not_modal.md)
-- [Apply recommend refactor](Vc_tasks/Vc_Apply_recommend_refactor.md)
 - [Stacks](Vc_tasks/Wc_Stacks.md)
 - [Model sync 2](J_tasks/M_Model_sync_2.md)
 - [Prescaled down image in fullscreen (Claude made a mess of it; redo)](Ja_tasks/Qa_Prescaled_down_image_in_fullscreen.md)
@@ -169,3 +169,4 @@
 ! [shortcuts metadata](Ee_tasks/Pe_shortcuts_metadata.md)
 ! [set multiple labels](Qe_tasks/Qe_set_multiple_labels.md)
 ! [arrows in grid when no selection](Qe_tasks/Re_arrows_in_grid_when_no_selection.md)
+! [create metadatafile json archive](Qe_tasks/Se_create_metadatafile_json_archive.md)

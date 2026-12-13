@@ -37,6 +37,12 @@ from piqopiqo.ssf.settings_state import (
     get_state_value,
     get_user_setting,
 )
+from piqopiqo.tools.metadata_json import (
+    MetadataJsonResult,
+    MetadataJsonWorker,
+    prepare_metadata_json,
+    snapshot_metadata_json,
+)
 from piqopiqo.tools.tool_flow import (
     ToolButton,
     ToolFlowDialog,
@@ -259,6 +265,9 @@ class ArchiveDialog(ToolFlowDialog):
         self._finished = False
         self._write_error_count = 0
         self._write_errors: list[str] = []
+        self._save_metadata_json = False
+        self._json_worker: MetadataJsonWorker | None = None
+        self._json_cancel_requested = False
 
         workflow = ToolWorkflow(
             initial_screen="confirm",
@@ -276,6 +285,18 @@ class ArchiveDialog(ToolFlowDialog):
                 ),
                 "exif": ToolScreen(
                     id="exif",
+                    title="Archive",
+                    build=lambda dialog: dialog._build_body(),
+                    buttons=(
+                        ToolButton("cancel", "Cancel", visible=False),
+                        ToolButton("ok", "Cancel", default=True),
+                    ),
+                    min_width=560,
+                    preserve_width=True,
+                    show_progress=True,
+                ),
+                "json": ToolScreen(
+                    id="json",
                     title="Archive",
                     build=lambda dialog: dialog._build_body(),
                     buttons=(
@@ -315,6 +336,13 @@ class ArchiveDialog(ToolFlowDialog):
                 ("confirm", "ok"): lambda dialog, event: dialog._on_ok_clicked(),
                 ("confirm", "cancel"): lambda dialog, event: dialog.reject(),
                 ("exif", "ok"): lambda dialog, event: dialog._on_ok_clicked(),
+                ("json", "ok"): lambda dialog, event: dialog._on_ok_clicked(),
+                ("json", "json_progress"): lambda dialog, event: (
+                    dialog._on_write_progress(*event.args)
+                ),
+                ("json", "json_finished"): lambda dialog, event: (
+                    dialog._on_json_finished(*event.args)
+                ),
                 ("move", "ok"): lambda dialog, event: dialog._on_ok_clicked(),
                 ("result", "ok"): lambda dialog, event: dialog._on_ok_clicked(),
                 ("*", "write_progress"): lambda dialog, event: (
@@ -336,7 +364,10 @@ class ArchiveDialog(ToolFlowDialog):
         self.sync_size_to_content()
         self._set_unsaved_changes_state(
             lambda: (
-                self.save_exif_checkbox.isChecked()
+                (
+                    self.save_exif_checkbox.isChecked(),
+                    self.save_metadata_json_checkbox.isChecked(),
+                )
                 if self.current_screen_id == "confirm"
                 else None
             )
@@ -369,6 +400,14 @@ class ArchiveDialog(ToolFlowDialog):
             bool(get_state_value(StateKey.ARCHIVE_SAVE_EXIF))
         )
         layout.addWidget(self.save_exif_checkbox)
+
+        self.save_metadata_json_checkbox = QCheckBox(
+            "Save Metadata JSON before archive", widget
+        )
+        self.save_metadata_json_checkbox.setChecked(
+            bool(get_state_value(StateKey.ARCHIVE_SAVE_METADATA_JSON))
+        )
+        layout.addWidget(self.save_metadata_json_checkbox)
 
         return widget
 
@@ -414,6 +453,13 @@ class ArchiveDialog(ToolFlowDialog):
         if self._running:
             if self._running_stage == "exif":
                 self._cancel_exif_stage()
+            elif self._running_stage == "json":
+                self._json_cancel_requested = True
+                self._json_worker.request_cancel()
+                self.ok_btn.setEnabled(False)
+                self.progress_stage_label.setText(
+                    "Canceling after the current folder..."
+                )
             return
         if self._finished:
             self.accept()
@@ -423,9 +469,17 @@ class ArchiveDialog(ToolFlowDialog):
     def _start_archive(self) -> None:
         save_exif = bool(self.save_exif_checkbox.isChecked())
         get_state().set(StateKey.ARCHIVE_SAVE_EXIF, save_exif)
+        self._save_metadata_json = self.save_metadata_json_checkbox.isChecked()
+        get_state().set(StateKey.ARCHIVE_SAVE_METADATA_JSON, self._save_metadata_json)
+        if self._save_metadata_json and not prepare_metadata_json(
+            self._window, self._items, self
+        ):
+            return
 
         if save_exif and self._items:
-            if not self._window.db_manager.ensure_items_metadata_ready(self._items):
+            if not self._save_metadata_json and not (
+                self._window.db_manager.ensure_items_metadata_ready(self._items)
+            ):
                 QMessageBox.warning(
                     self,
                     "Archive",
@@ -443,7 +497,7 @@ class ArchiveDialog(ToolFlowDialog):
                 self._start_exif_stage(items_with_tags)
                 return
 
-        self._start_move_stage()
+        self._start_json_or_move_stage()
 
     def _set_running_ui(self, *, text: str) -> None:
         self._running = True
@@ -455,6 +509,7 @@ class ArchiveDialog(ToolFlowDialog):
         self.progress_count_label.clear()
         self.save_exif_checkbox.setEnabled(False)
         self.save_exif_checkbox.hide()
+        self.save_metadata_json_checkbox.hide()
         self.ok_btn.setEnabled(False)
         self.progress_bar.show()
         self.sync_size_to_content()
@@ -467,6 +522,7 @@ class ArchiveDialog(ToolFlowDialog):
         self.progress_stage_label.setText("Saving EXIF metadata before archive...")
         self.save_exif_checkbox.setEnabled(False)
         self.save_exif_checkbox.hide()
+        self.save_metadata_json_checkbox.hide()
         self.ok_btn.setEnabled(True)
         self.ok_btn.setDefault(True)
         self._update_progress_count(0, total)
@@ -546,6 +602,56 @@ class ArchiveDialog(ToolFlowDialog):
             )
             return
 
+        self._start_json_or_move_stage()
+
+    def _start_json_or_move_stage(self) -> None:
+        if not self._save_metadata_json:
+            self._start_move_stage()
+            return
+        folders = snapshot_metadata_json(self._items, self._root_folder)
+        self._json_worker = MetadataJsonWorker(folders=folders, load=False)
+        self._suspend_watcher_for_exif()
+        self._running = True
+        self._running_stage = "json"
+        self.transition_to("json")
+        self.confirm_label.hide()
+        self.save_exif_checkbox.hide()
+        self.save_metadata_json_checkbox.hide()
+        self.progress_stage_label.setText("Saving Metadata JSON before archive...")
+        self.set_progress(0, len(folders))
+        self.sync_size_to_content()
+        self.start_task(
+            "archive_metadata_json",
+            ToolTaskHandle.from_qrunnable(
+                worker=self._json_worker,
+                pool=QThreadPool.globalInstance(),
+                signal_map={
+                    self._json_worker.signals.progress: "json_progress",
+                    self._json_worker.signals.finished: "json_finished",
+                },
+            ),
+        )
+
+    def _on_json_finished(self, result: MetadataJsonResult) -> None:
+        self.stop_task("archive_metadata_json", cancel=False)
+        cancelled = result.cancelled or self._json_cancel_requested
+        if cancelled or result.errors:
+            self._resume_watcher_after_exif_stop()
+            self._show_finished_result(
+                message=(
+                    "Archive cancelled. The folder was not moved."
+                    if cancelled
+                    else "Archive stopped because saving Metadata JSON failed. "
+                    "The folder was not moved."
+                ),
+                error_text=(
+                    f"Metadata JSON save failed for {len(result.errors)} folder(s)."
+                )
+                if result.errors
+                else "",
+                details=result.errors,
+            )
+            return
         self._start_move_stage()
 
     def _cancel_exif_stage(self) -> None:

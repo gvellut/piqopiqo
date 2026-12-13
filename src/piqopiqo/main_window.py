@@ -2345,6 +2345,14 @@ class MainWindow(QMainWindow):
         save_exif_action.triggered.connect(self._on_save_exif)
         tools_menu.addAction(save_exif_action)
 
+        save_metadata_json_action = QAction("Save Metadata JSON...", self)
+        save_metadata_json_action.triggered.connect(self._on_save_metadata_json)
+        tools_menu.addAction(save_metadata_json_action)
+
+        load_metadata_json_action = QAction("Load Metadata JSON...", self)
+        load_metadata_json_action.triggered.connect(self._on_load_metadata_json)
+        tools_menu.addAction(load_metadata_json_action)
+
         flickr_menu = menubar.addMenu("Flickr")
 
         upload_flickr_action = QAction("Upload to Flickr...", self)
@@ -3652,6 +3660,16 @@ class MainWindow(QMainWindow):
         from .tools.save_exif import launch_save_exif
 
         launch_save_exif(self)
+
+    def _on_save_metadata_json(self):
+        from .tools.metadata_json import launch_metadata_json
+
+        launch_metadata_json(self, load=False)
+
+    def _on_load_metadata_json(self):
+        from .tools.metadata_json import launch_metadata_json
+
+        launch_metadata_json(self, load=True)
 
     def on_thumb_ready(self, file_path, thumb_type, cache_path, replaces_cache=False):
         item = self._items_by_path.get(file_path)

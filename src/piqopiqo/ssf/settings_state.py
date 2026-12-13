@@ -78,6 +78,7 @@ class StateKey(StrEnum):
     RECENT_FOLDERS = "recentFolders"
     LAST_GPX_FOLDER = "lastGpxFolder"
     ARCHIVE_SAVE_EXIF = "archiveSaveExif"
+    ARCHIVE_SAVE_METADATA_JSON = "archiveSaveMetadataJson"
     SORT_ORDER = "sortOrder"
     COPY_SD_EJECT = "copySDEject"
     FLICKR_UPLOAD_APPLY_TRANSITIONS = "flickrUploadApplyTransitions"
@@ -166,6 +167,8 @@ class RuntimeSettingKey(StrEnum):
     COPY_SD_EJECT_TIMEOUT_S = "copySdEjectTimeoutS"
     CLEAN_CACHE_DIALOG_WIDTH = "cleanCacheDialogWidth"
     CLEAN_CACHE_LIST_VISIBLE_ROWS = "cleanCacheListVisibleRows"
+    METADATA_JSON_DIALOG_WIDTH = "metadataJsonDialogWidth"
+    METADATA_JSON_INDENT = "metadataJsonIndent"
     PADDING = "padding"
     FONT_SIZE = "fontSize"
     GRID_ITEM_TEXT_FIELDS_TOP_PADDING = "gridItemTextFieldsTopPadding"
@@ -623,6 +626,11 @@ _STATE_REGISTRY: dict[StateKey, SettingDef] = {
         default=False,
         read_type=bool,
     ),
+    StateKey.ARCHIVE_SAVE_METADATA_JSON: SettingDef(
+        group=StateGroup.APP_STATE,
+        default=False,
+        read_type=bool,
+    ),
     StateKey.SORT_ORDER: SettingDef(
         group=StateGroup.APP_STATE,
         read_type=str,
@@ -943,6 +951,10 @@ _USER_SETTING_REGISTRY: dict[UserSettingKey, SettingDef] = {
 # read_type is to deserialize from an env var
 # TODO restrict the env vars to some of the keys ?
 _RUNTIME_SETTING_REGISTRY: dict[RuntimeSettingKey, SettingDef] = {
+    RuntimeSettingKey.METADATA_JSON_DIALOG_WIDTH: SettingDef(
+        default=560, read_type=int
+    ),
+    RuntimeSettingKey.METADATA_JSON_INDENT: SettingDef(default=2, read_type=int),
     RuntimeSettingKey.CLEAN_CACHE_DIALOG_WIDTH: SettingDef(default=720, read_type=int),
     RuntimeSettingKey.CLEAN_CACHE_LIST_VISIBLE_ROWS: SettingDef(
         default=12, read_type=int

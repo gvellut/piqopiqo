@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMenu,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -411,6 +412,31 @@ class EditPanel(QWidget):
                 widget.setToolTip("")
             else:
                 widget.setToolTip(PROTECTED_FIELD_TOOLTIP)
+
+    def commit_pending_edits(self) -> bool:
+        """Commit editor drafts before a metadata export or import."""
+        if not self._current_items:
+            return True
+        pending = []
+        for field_name, widget in self._field_edit_widgets.items():
+            if not widget.isEnabled() or not self._is_field_gui_editable(field_name):
+                continue
+            text = (
+                widget.toPlainText()
+                if isinstance(widget, QPlainTextEdit)
+                else widget.text()
+            )
+            if text == MULTIPLE_VALUES or text == widget._original_value:
+                continue
+            if isinstance(widget, (CoordinateEdit, TimeEdit)):
+                widget._validate()
+                if not widget._is_valid:
+                    widget.setFocus()
+                    return False
+            pending.append(field_name)
+        for field_name in pending:
+            self._on_field_saved(field_name)
+        return True
 
     def shutdown_background_saves(
         self, timeout_ms: int, *, clear_queued: bool = True

@@ -648,6 +648,24 @@ class MediaManager(QObject):
                 allow_empty_editable=True,
             )
 
+    def editable_metadata_is_ready(self, file_paths: list[str]) -> bool:
+        """Whether editable reads finished, including photos with no stored values."""
+        for path in file_paths:
+            if path not in self._editable_done or path in self._exif_errors:
+                return False
+            if path in self._in_flight_files:
+                return False
+            for pending in (
+                self._pending_combined_visible,
+                self._pending_combined_other,
+                self._deferred_combined,
+                self._pending_stable_refreshes,
+            ):
+                need = pending.get(path)
+                if need is not None and need.want_editable:
+                    return False
+        return True
+
     # --- EXIF writing (Save EXIF dialog) ---
 
     def write_exif(self, items: list[tuple[str, dict]]) -> None:

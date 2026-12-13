@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+import time
 import uuid
 
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QTimer, Signal
@@ -28,6 +31,7 @@ from piqopiqo.tools.archive import (
     ArchiveMoveWorker,
     launch_archive,
 )
+from piqopiqo.tools.metadata_json import MetadataJsonResult
 
 
 class _SignalStub:
@@ -93,6 +97,9 @@ class _MediaManagerStub:
 
     def refresh_exif_field_keys(self, _field_keys: list[str]) -> None:
         return None
+
+    def editable_metadata_is_ready(self, _paths: list[str]) -> bool:
+        return True
 
     def stop(self, timeout_s: float | None = None) -> None:  # noqa: ARG002
         return None
@@ -251,6 +258,211 @@ def _item(path: str) -> ImageItem:
         created="2026-01-01 10:00:00",
         source_folder=path.rsplit("/", 1)[0],
     )
+
+
+def _wait_for_archive_json(qapp, dialog):
+    from PySide6.QtTest import QTest
+
+    deadline = time.monotonic() + 5
+    while dialog._running_stage == "json" and time.monotonic() < deadline:
+        qapp.processEvents()
+        QTest.qWait(10)
+    qapp.processEvents()
+
+
+@pytest.mark.parametrize("save_exif", [False, True])
+def test_archive_json_is_saved_before_move(
+    qapp, settings_store, tmp_path, monkeypatch, save_exif
+):
+    root = tmp_path / "photos"
+    nested = root / "nested"
+    nested.mkdir(parents=True)
+    first = _item(str(root / "same.jpg"))
+    second = _item(str(nested / "same.PNG"))
+    first.db_metadata = {"title": "Root", "label": "Red"}
+    second.db_metadata = {"title": "Nested"}
+    window = _FakeArchiveWindow()
+    monkeypatch.setattr(
+        "piqopiqo.tools.archive.prepare_metadata_json", lambda *_args: True
+    )
+    dialog = ArchiveDialog(
+        window,
+        root_folder=str(root),
+        archive_path=str(tmp_path / "archive"),
+        items=[first, second],
+        source_folders=[str(root), str(nested)],
+    )
+    dialog.save_exif_checkbox.setChecked(save_exif)
+    assert not dialog.save_metadata_json_checkbox.isChecked()
+    dialog.save_metadata_json_checkbox.setChecked(True)
+    moved = []
+
+    def move():
+        moved.append([
+            json.loads((folder / "pq2meta.json").read_text())
+            for folder in (root, nested)
+        ])
+        dialog._running = False
+        dialog._running_stage = None
+
+    dialog._start_move_stage = move
+    dialog._start_archive()
+    assert get_state_value(StateKey.ARCHIVE_SAVE_METADATA_JSON) is True
+    if save_exif:
+        assert len(window.media_manager.write_calls) == 1
+        assert not (root / "pq2meta.json").exists()
+        window.media_manager.write_all_completed.emit()
+    else:
+        assert window.media_manager.write_calls == []
+    _wait_for_archive_json(qapp, dialog)
+    assert moved == [
+        [
+            {"same.jpg": {"title": "Root", "label": "Red"}},
+            {"same.PNG": {"title": "Nested"}},
+        ]
+    ]
+    assert dialog.save_metadata_json_checkbox.isHidden()
+    dialog.close()
+    reopened = ArchiveDialog(
+        window,
+        root_folder=str(root),
+        archive_path=str(tmp_path / "archive"),
+        items=[],
+        source_folders=[],
+    )
+    assert reopened.save_metadata_json_checkbox.isChecked()
+    reopened.close()
+
+
+def test_archive_json_failure_prevents_move_and_resumes_watcher(
+    qapp, settings_store, tmp_path, monkeypatch
+):
+    item = _item(str(tmp_path / "photo.jpg"))
+    item.db_metadata = {"title": "Title"}
+    watcher = _WatcherControlSpy()
+    window = _FakeArchiveWindow()
+    monkeypatch.setattr(
+        "piqopiqo.tools.archive.prepare_metadata_json", lambda *_args: True
+    )
+
+    def fail(*_args, **_kwargs):
+        raise OSError("Destination is full")
+
+    monkeypatch.setattr("piqopiqo.tools.metadata_json.save_metadata_json", fail)
+    dialog = ArchiveDialog(
+        window,
+        root_folder=str(tmp_path),
+        archive_path=str(tmp_path / "archive"),
+        items=[item],
+        source_folders=[str(tmp_path)],
+        watcher_control=watcher,
+    )
+    moved = []
+    dialog._start_move_stage = lambda: moved.append(True)
+    dialog.save_metadata_json_checkbox.setChecked(True)
+    dialog._start_archive()
+    _wait_for_archive_json(qapp, dialog)
+    assert moved == []
+    assert watcher.suspend_calls == watcher.resume_calls == 1
+    assert dialog.current_screen_id == "result"
+    assert "folder was not moved" in dialog.message_label.text()
+    assert "Destination is full" in dialog.details_text.toPlainText()
+    dialog.close()
+
+
+def test_archive_both_exports_accept_completed_empty_photos(
+    qapp, settings_store, tmp_path, monkeypatch
+):
+    item = _item(str(tmp_path / "empty.PNG"))
+    window = _FakeArchiveWindow(ready=False)
+    monkeypatch.setattr(
+        "piqopiqo.tools.archive.prepare_metadata_json", lambda *_args: True
+    )
+    dialog = ArchiveDialog(
+        window,
+        root_folder=str(tmp_path),
+        archive_path=str(tmp_path / "archive"),
+        items=[item],
+        source_folders=[str(tmp_path)],
+    )
+    dialog.save_exif_checkbox.setChecked(True)
+    dialog.save_metadata_json_checkbox.setChecked(True)
+    moved = []
+
+    def move():
+        moved.append(json.loads((tmp_path / "pq2meta.json").read_text()))
+        dialog._running = False
+        dialog._running_stage = None
+
+    dialog._start_move_stage = move
+    dialog._start_archive()
+    _wait_for_archive_json(qapp, dialog)
+    assert moved == [{"empty.PNG": {}}]
+    assert window.media_manager.write_calls == []
+    dialog.close()
+
+
+def test_archive_json_cancel_and_readiness_prevent_move(
+    qapp, settings_store, tmp_path, monkeypatch
+):
+    item = _item(str(tmp_path / "photo.jpg"))
+    item.db_metadata = {}
+    window = _FakeArchiveWindow()
+    dialog = ArchiveDialog(
+        window,
+        root_folder=str(tmp_path),
+        archive_path=str(tmp_path / "archive"),
+        items=[item],
+        source_folders=[str(tmp_path)],
+    )
+    dialog.save_metadata_json_checkbox.setChecked(True)
+    moved = []
+    dialog._start_move_stage = lambda: moved.append(True)
+    monkeypatch.setattr(
+        "piqopiqo.tools.archive.prepare_metadata_json", lambda *_args: False
+    )
+    dialog._start_archive()
+    assert dialog.current_screen_id == "confirm"
+    assert moved == []
+    monkeypatch.setattr(
+        "piqopiqo.tools.archive.prepare_metadata_json", lambda *_args: True
+    )
+    monkeypatch.setattr(dialog, "start_task", lambda *_args: None)
+    dialog._start_archive()
+    dialog._on_ok_clicked()
+    assert dialog._json_worker._cancel_requested.is_set()
+    # Completion may already be queued when Cancel is clicked.
+    dialog._on_json_finished(MetadataJsonResult())
+    assert moved == []
+    assert "cancelled" in dialog.message_label.text()
+    assert not (tmp_path / "pq2meta.json").exists()
+    dialog.close()
+
+
+def test_json_import_refreshes_main_window_filters(main_window, qapp, tmp_path):
+    from piqopiqo.tools.metadata_json import MetadataJsonDialog
+
+    item = main_window.photo_model.all_photos[0]
+    db = main_window.db_manager.get_db_for_image(item.path)
+    db.save_metadata(item.path, {"title": "visible"})
+    item.db_metadata = db.get_metadata(item.path)
+    main_window.photo_model.set_filter(FilterCriteria(search_text="visible"))
+    assert main_window.photo_model.photos == [item]
+    (Path(item.path).parent / "pq2meta.json").write_text(
+        json.dumps({item.name: {"title": "hidden"}})
+    )
+    dialog = MetadataJsonDialog(main_window, load=True)
+    dialog._start()
+    from PySide6.QtTest import QTest
+
+    deadline = time.monotonic() + 5
+    while dialog.current_screen_id == "progress" and time.monotonic() < deadline:
+        qapp.processEvents()
+        QTest.qWait(10)
+    assert dialog.current_screen_id == "result"
+    assert item.db_metadata["title"] == "hidden"
+    assert main_window.photo_model.photos == []
+    dialog.close()
 
 
 def test_launch_archive_warns_when_no_folder_loaded(qapp, settings_store, monkeypatch):  # noqa: ARG001

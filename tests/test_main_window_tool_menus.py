@@ -48,6 +48,12 @@ def test_edit_and_flickr_tool_menu_order(qapp) -> None:  # noqa: ARG001
     )
     assert tools_actions[archive_index + 1].text() == "Clean cache..."
     assert tools_actions[archive_index + 2].isSeparator()
+    tools_labels = [action.text() for action in tools_actions]
+    save_index = tools_labels.index("Save EXIF...")
+    assert tools_labels[save_index + 1 : save_index + 3] == [
+        "Save Metadata JSON...",
+        "Load Metadata JSON...",
+    ]
 
     flickr_menu = menu_actions[5].menu()
     assert flickr_menu is not None

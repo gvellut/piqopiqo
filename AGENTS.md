@@ -95,10 +95,11 @@ src/piqopiqo/
 ├── label_utils.py   # Status label colors + base-label digits and 0/No Label parsing/validation
 ├── orientation.py   # EXIF orientation handling and rotation utilities
 ├── background/        # Background data loaded
-│   ├── media_man.py    # Unified multiprocessing manager (EXIF + thumbs + EXIF write)
+│   ├── media_man.py    # Unified multiprocessing manager + editable-read readiness including empty photos
 │   ├── media_worker.py # Worker entrypoints (no Qt imports)
 ├── metadata/        # Metadata sqllite database layer
-│   ├── metadata_db.py   # SQLite database for cached metadata and persistent source-folder identity
+│   ├── metadata_db.py   # SQLite metadata, source-folder identity and transactional sparse JSON imports
+│   ├── metadata_json.py # pq2meta.json format, validation, keyword/label/lens conversion and atomic snapshots
 │   ├── db_fields.py     # Database field definitions and EXIF mappings
 │   ├── exif_write.py    # Shared DB->EXIF tag builder, including synchronized manual lens ranges
 │   └── save_workers.py  # Background worker to save metadata
@@ -137,11 +138,12 @@ src/piqopiqo/
 │   ├── status_labels_editor.py # Complete draft rows for validation/change tracking + compact centered Add Label button
 │   └── shortcuts_editor.py # Sectioned shortcut editor, including grid metadata editing and Tool Shortcuts
 |-- tools
-    ├── archive.py       # Folder archive workflow with plain failure/cancellation labels and separate result/error details
+    ├── archive.py       # Folder archive workflow, independent remembered EXIF/Metadata JSON exports before moving
     ├── clean_cache.py   # Read-only cache discovery, grouped folder selection and confirmed cache-only deletion with progress/counts
     ├── copy_sd.py       # Copy-from-SD workflow (dialogs, scan/copy/eject workers, plain eject status labels)
     ├── manual_lens.py   # Dialog + launcher for applying manual lens presets to selected/visible photos
     ├── save_exif.py    # Dialog + launcher for saving metadata to EXIF
+    ├── metadata_json.py # Folder-wide save/load menus, metadata readiness, worker, confirmation/progress/results
     ├── flickr_utils.py  # Shared Flickr auth, token, paging, retry, ID and tag helpers
     ├── edit_tools/      # Database-only editing tools
     │   ├── service.py        # Shared title/keyword replacement rules
@@ -169,6 +171,7 @@ src/piqopiqo/
     └── macos.py     # macOS utilities (resolution, move_to_trash)
 
 tests/
+├── test_metadata_json.py # JSON round trips, label restoration, sparse merges, folder isolation, atomic writes/transactions and UI lifecycle
 ├── test_settings_panel_dialog.py # Settings save modes, label validation (including empty new rows), persistence and layout
 ├── test_clean_cache.py # Source-path/legacy discovery, missing/Favorite grouping, deletion boundaries/counts and modal progress lifecycle
 ├── test_photo_model_sync.py # Metadata refresh, accent/ligature-insensitive search, filter normalization and path updates
@@ -215,6 +218,7 @@ tests/
 - **Auto-refresh**: Folder changes (add/remove/modify) handled automatically via watchfiles
 - **Image rotation**: Image menu with Rotate Left/Right (Ctrl+[/]) to rotate photos
 - **Save EXIF**: Tools menu to write DB metadata back to image files using exiftool
+- **Metadata JSON**: Tools > Save Metadata JSON and Load Metadata JSON process all supported photos in the loaded root and descendant folders, independently of selection/filters. Each folder has its own `pq2meta.json` keyed by filenames. Archive offers a separate remembered Save Metadata JSON checkbox and completes requested exports before moving.
 - **Set Lens Info**: Tools menu workflow to apply a configured lens preset to selected photos (or all visible photos when nothing is selected)
 - **Regenerate EXIF**: Tools/context menu to re-read EXIF into the Metadata DB
 - **External apps**: Open photos in external viewer/editor (configurable via PIQO_EXTERNAL_VIEWER/EDITOR)
@@ -263,6 +267,8 @@ State and settings are managed in `settings_state.py` using `QSettings` (native 
 - `UserSettingKey.QGIS_REMOTE_CONTROL_ZOOM` (default `17`) sets the Web Mercator zoom level for QGIS Map moves. Edit it on the QGIS Remote Control row in Settings. The `PIQO_QGIS_REMOTE_CONTROL_ZOOM` environment variable takes precedence over the saved value.
 - `UserSettingKey.MANUAL_LENSES` (default `[]`) stores lens presets used by `Tools > Set Lens Info ...`.
 - `StateKey.FLICKR_REORDER_SAVE_EXISTING_ORDER` (default `True`) remembers whether Flickr album reorder saves the current order first.
+- `StateKey.ARCHIVE_SAVE_METADATA_JSON` (default `False`) remembers Archive's independent Metadata JSON export checkbox.
+- `RuntimeSettingKey.METADATA_JSON_DIALOG_WIDTH` (default `560`) and `METADATA_JSON_INDENT` (default `2`) control Metadata JSON dialog width and JSON indentation, with `PIQO_` environment overrides.
 - `UserSettingKey.FLICKR_UPLOAD_REORDER_NEW_ALBUMS` (default `False`) adds a final album-ordering stage only after photos are added to a newly created Flickr album.
 - `RuntimeSettingKey.FLICKR_UPLOAD_REORDER_NEW_ALBUMS_LIMIT` (default `50`) caps the leading Flickr album window whose photo-taken dates may be examined for that stage, including the new album; fetching stops at the first strictly older album.
 - `RuntimeSettingKey.FLICKR_REORDER_BACKUP_LIMIT` (default `3`) controls how many timestamped album-order JSON backups are retained.
@@ -412,6 +418,11 @@ Selection behavior:
 
 
 ## Considerations
+- Metadata JSON saves complete per-folder snapshots through a sibling temporary file and atomic replacement. Include all loaded JPG/JPEG/PNG photos beneath the root, never the filtered view or selection; image files are untouched. A filename keeps an empty `{}` record when all fields are unset. Omit NULL/missing fields, including datetime, without a filesystem fallback. Keywords are string arrays; `lat_lon` is `[latitude, longitude]` and is omitted unless both coordinates exist (zero is valid).
+- Metadata JSON lens fields are the four exact `manual_*` DB strings, preserving decimal commas for later EXIF writes. Datetime uses ISO text at the DB's whole-second precision without a timezone. The fixed filename is `pq2meta.json`; imports match basenames in the same loaded image folder, skip missing files/unmatched photos, and ignore unknown metadata keys. Invalid recognized values or malformed JSON skip the entire folder and report errors while other folders continue.
+- Metadata JSON includes the image's stored label name as the string `label`, including an explicit empty string for No Label. Omit a NULL/missing label on export; preserve the current label when its key is absent on import. Present labels overwrite the stored value without requiring the name to remain defined in Settings.
+- Metadata JSON loading confirms replacement of present editable fields, preserves omitted fields and unrelated orientation values, and uses `MetadataDB.update_metadata_fields` for one transaction per folder, creating rows for previously empty photos only when importing values. Commit pending editor drafts and drain existing metadata writes before save/load; do not cancel queued saves. `MediaManager.editable_metadata_is_ready` distinguishes completed empty reads (which may have no metadata row) from pending/failed reads and queued reloads. Reconcile committed worker updates into items and call `MainWindow.sync_model_after_metadata_update`, including after partial cancellation. Ordinary folder opening never imports JSON automatically.
+- Archive runs requested EXIF and JSON exports before moving. Either export failing or being canceled prevents the move and resumes the watcher. JSON cancellation waits for the current folder's atomic operation; a cancellation received after completion was queued must still prevent the move.
 - QGIS error handling uses the remote `errorCode`, never message matching. Only `LAYER_NOT_FOUND` from `select` is recoverable; invalid layers, unknown/absent codes, transport errors and other command failures stop execution. Keep the connection and original deadline for recovery. `QgisMapResult` is a frozen attrs payload carrying status, code and unmodified remote text through the worker; `None` means complete success.
 - Send photo file URLs to `NSWorkspace.activateFileViewerSelectingURLs_` in one request per containing folder. A separate reveal request for each file can replace the previous selection in that folder.
 - Wrap application-created modal dialogs in `managed_modal_dialog` and consume/copy their results inside that scope. The scope schedules `deleteLater()`; never rely on Python garbage collection to destroy Qt dialogs, since collection can run inside a worker. Keep reusable dialogs (such as storage Retry) in one scope covering their complete retry loop.
